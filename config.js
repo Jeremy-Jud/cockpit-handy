@@ -1,0 +1,1 @@
+window.COCKPIT = { url: 'https://wocepxatyymravcccmwv.supabase.co', key: 'sb_publishable_uhN0KrIM-GqlpTriWktd0Q_s_oU309s', vapidPublic: 'BCfKW4WQiwz7VRexbBX8LW-dtKV4YnjX90QhM943DSehs_FjCCXulQ0xUE43Jg7ZGp46lL3CoUXVqSPpC-soDIw' };
