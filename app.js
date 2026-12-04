@@ -383,11 +383,10 @@ function viewMehr() {
 
 function viewLogin() {
   return `<div class="login"><div class="logo"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M12 12V6M12 12l4.5 2.5"/></svg></div>
-    <h1>Cockpit</h1><div class="sub">Melde dich mit derselben E-Mail an wie am PC. Du bekommst einen Code per E-Mail.</div>
-    <input class="field" id="login-email" type="email" autocomplete="email" placeholder="E-Mail" value="${esc(login.email)}" data-enter="sendCode" style="margin-bottom:10px">
-    ${login.codeSent ? `<input class="field" id="login-code" inputmode="numeric" autocomplete="one-time-code" placeholder="Code aus der E-Mail" data-enter="verify" style="margin-bottom:10px">
-      <button class="btn primary block" data-act="verify">Anmelden</button><button class="btn block" style="margin-top:8px" data-act="sendCode">Code nochmals schicken</button>`
-      : `<button class="btn primary block" data-act="sendCode">Code schicken</button>`}
+    <h1>Cockpit</h1><div class="sub">Melde dich mit derselben E-Mail und demselben Passwort an wie am PC.</div>
+    <input class="field" id="login-email" type="email" autocomplete="username" placeholder="E-Mail" value="${esc(login.email)}" style="margin-bottom:10px">
+    <input class="field" id="login-pw" type="password" autocomplete="current-password" placeholder="Passwort" data-enter="pwLogin" style="margin-bottom:10px">
+    <button class="btn primary block" data-act="pwLogin">Anmelden</button>
     <div class="small ${login.err ? 'bad' : 'muted'}" style="margin-top:12px">${esc(login.msg)}</div></div>`;
 }
 
@@ -540,6 +539,24 @@ const actions = {
   syncNow() { sync().then(() => render(true)); },
   pushAn() { pushAn(); },
   logout() { if (confirm('Abmelden? Die Daten bleiben online und am PC.')) abmelden(); },
+  async pwLogin() {
+    const email = (($('#login-email') || {}).value || '').trim(), pw = ($('#login-pw') || {}).value || '';
+    if (!/@/.test(email) || !pw) { login.msg = 'Bitte E-Mail und Passwort eingeben.'; login.err = true; return render(true); }
+    login.email = email; store.set('email', email);
+    login.msg = 'Melde an …'; login.err = false; render(true);
+    try {
+      setAuth(await http('POST', '/auth/v1/token?grant_type=password', { email, password: pw }));
+      login.msg = '';
+      tab = 'heute';
+      render(true);
+      await sync();
+      render(true);
+    } catch (e) {
+      login.msg = /invalid login credentials/i.test(e.message) ? 'E-Mail oder Passwort stimmt nicht.' : /not confirmed/i.test(e.message) ? 'Die E-Mail ist noch nicht bestätigt.' : e.message;
+      login.err = true;
+      render(true);
+    }
+  },
   async sendCode() {
     const email = ($('#login-email') || {}).value || login.email;
     if (!/@/.test(email)) { login.msg = 'Bitte E-Mail eingeben.'; login.err = true; return render(true); }
