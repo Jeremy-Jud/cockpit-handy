@@ -204,6 +204,7 @@ const TABS = [['heute', 'Heute'], ['aufgaben', 'Aufgaben'], ['kalender', 'Kalend
 
 // ---------- Noten & Prüfungen ----------
 let notenZiel = store.get('notenZiel', {});
+let notenFilter = store.get('notenFilter', 'Alle');
 const notenKlasse = n => n < 4 ? 'bad' : n < 4.5 ? 'gold' : 'good';
 function schuleVon(fach) {
   const f = (profil().Faecher || []).find(x => (x.Name || '').toLowerCase() === (fach || '').toLowerCase());
@@ -233,15 +234,20 @@ function pruefZeile(p, heute) {
 }
 
 function viewNoten() {
-  const heute = new Date(), all = alle('pruefung');
+  const heute = new Date();
+  const vorhanden = L.SCHULEN.filter(s => faecherListe().some(f => schuleVon(f) === s));
+  if (notenFilter !== 'Alle' && !vorhanden.includes(notenFilter)) notenFilter = 'Alle';
+  const all = alle('pruefung').filter(p => notenFilter === 'Alle' || schuleVon(p.Fach) === notenFilter);
   const kommend = all.filter(p => p.Note == null && L.parseLocal(p.Datum) >= L.startOfDay(heute)).sort((a, b) => a.Datum.localeCompare(b.Datum));
   const fehlt = all.filter(p => p.Note == null && L.parseLocal(p.Datum) < L.startOfDay(heute)).sort((a, b) => b.Datum.localeCompare(a.Datum));
   const schnitte = L.SCHULEN.map(s => [s, schulSchnitt(all.filter(p => schuleVon(p.Fach) === s))]).filter(x => x[1] != null);
   let h = `<div class="card-head" style="margin-bottom:0"><h1>Noten</h1><button class="btn primary" data-act="newPruefung">＋ Prüfung</button></div>
+    ${vorhanden.length > 1 ? `<div class="pills" style="margin:6px 0 4px">${['Alle', ...vorhanden].map(s => `<button class="pill ${notenFilter === s ? 'on' : ''}" data-act="notenFilter" data-s="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}
     <div class="sub">${schnitte.length ? schnitte.map(([s, v]) => `${esc(s)} ${L.fmt2(v)}`).join(' · ') : 'Prüfungen eintragen – Erinnerung 3 Tage und 1 Tag vorher.'}</div>`;
   h += `<section class="card"><div class="card-head"><h2>Kommende Prüfungen</h2></div>${kommend.map(p => pruefZeile(p, heute)).join('') || '<div class="empty">Keine Prüfungen eingetragen.</div>'}</section>`;
   if (fehlt.length) h += `<section class="card"><div class="card-head"><h2>Note noch eintragen</h2></div>${fehlt.map(p => pruefZeile(p, heute)).join('')}</section>`;
   for (const schule of L.SCHULEN) {
+    if (notenFilter !== 'Alle' && schule !== notenFilter) continue;
     const faecher = faecherListe().filter(f => schuleVon(f) === schule);
     if (!faecher.length) continue;
     const ss = schulSchnitt(all.filter(p => schuleVon(p.Fach) === schule));
@@ -572,6 +578,7 @@ const actions = {
   star(d) { const t = findTask(d.id); if (t) save('aufgabe', t.Id, Object.assign({}, t, { Wichtig: !t.Wichtig })); },
   editTask(d) { const t = findTask(d.id); if (t) editTask(t); },
   newPruefung() { editPruefung(null); },
+  notenFilter(d) { notenFilter = d.s; store.set('notenFilter', notenFilter); render(true); },
   editPruefung(d) { const p = alle('pruefung').find(x => x.Id === d.id); if (p) editPruefung(p); },
   ziel(d) { notenZiel[d.f] = +d.z; store.set('notenZiel', notenZiel); render(true); },
   addTask() {
