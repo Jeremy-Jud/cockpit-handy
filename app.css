@@ -95,6 +95,9 @@ h2 { font-size: 17px; font-weight: 600; margin: 0; }
 .day .dots { position: absolute; bottom: 4px; left: 0; right: 0; display: flex; justify-content: center; gap: 3px; }
 .day .dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .day .dots i.t { background: var(--gold); }
+.day .dots i.p { background: #FF9F0A; }
+nav.tabs button span { white-space: nowrap; }
+nav.tabs button svg { width: 24px; height: 24px; }
 
 /* Heimweg */
 .train { display: grid; grid-template-columns: 70px 1fr auto; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); align-items: center; }

@@ -172,7 +172,54 @@ export function faelligeMeldungen(rows, now, fenster = 10) {
     res.push({ key: `t|${t.Id}|${t.Datum}${t.Von || ''}|${t.Erinnerung}`, tag: 't' + t.Id, url: './',
       title: '📅 ' + t.Titel, body: wann + (t.Bis ? ' bis ' + t.Bis : '') });
   }
+  // Prüfungen: 3 Tage und 1 Tag vorher um 18:00
+  for (const p of daten('pruefung')) {
+    if (p.Note != null) continue;
+    const tag = parseLocal(p.Datum);
+    if (!tag) continue;
+    for (const vorher of [3, 1]) {
+      const fire = new Date(tag.getFullYear(), tag.getMonth(), tag.getDate() - vorher, 18, 0);
+      if (fire > now || fire <= von) continue;
+      res.push({ key: `p|${p.Id}|${vorher}|${p.Datum}`, tag: 'p' + p.Id, url: './',
+        title: `📝 ${vorher === 1 ? 'Morgen' : 'In 3 Tagen'}: ${p.Fach}${p.Titel ? ' – ' + p.Titel : ''}`,
+        body: `${WD_LANG[tag.getDay()]}, ${tag.getDate()}. ${MONATE[tag.getMonth()]}. ${vorher === 1 ? 'Viel Erfolg beim Lernen!' : 'Zeit, mit Lernen anzufangen.'}` });
+    }
+  }
   return res;
+}
+
+// ---------- Noten ----------
+export const SCHULEN = ['BMS', 'TBZ', 'üK', 'Andere'];
+const gew = p => p.Gewicht > 0 ? p.Gewicht : 1;
+export function schnitt(list) {
+  const mit = list.filter(p => p.Note != null);
+  if (!mit.length) return null;
+  return mit.reduce((s, p) => s + p.Note * gew(p), 0) / mit.reduce((s, p) => s + gew(p), 0);
+}
+export const zeugnis = s => Math.round(s * 2 + 1e-9) / 2;
+export function benoetigtText(list, ziel, g = 1) {
+  const mit = list.filter(p => p.Note != null);
+  const w = mit.reduce((s, p) => s + gew(p), 0), sum = mit.reduce((s, p) => s + p.Note * gew(p), 0);
+  const x = ((ziel - 0.25) * (w + g) - sum) / g;
+  if (x <= 1) return 'schon sicher ✓';
+  if (x > 6) return 'nicht mehr erreichbar';
+  return 'mindestens ' + fmtNote(Math.ceil(x * 4) / 4);
+}
+export const fmtNote = n => String(Math.round(n * 100) / 100);
+export const fmt2 = n => n.toFixed(2);
+export function parseNote(s) {
+  s = String(s || '').trim().replace(',', '.').replace('¼', '.25').replace('½', '.5').replace('¾', '.75');
+  let add = 0;
+  if (s.endsWith('+')) { add = 0.25; s = s.slice(0, -1); } else if (s.endsWith('-')) { add = -0.25; s = s.slice(0, -1); }
+  const n = parseFloat(s) + add;
+  return isFinite(n) && n >= 1 && n <= 6 ? n : null;
+}
+export function countdown(d, heute = new Date()) {
+  const n = Math.round((startOfDay(d) - startOfDay(heute)) / 864e5);
+  if (n === 0) return 'heute';
+  if (n === 1) return 'morgen';
+  if (n === 2) return 'übermorgen';
+  return n > 0 ? `in ${n} Tagen` : n === -1 ? 'gestern' : `vor ${-n} Tagen`;
 }
 
 // Tagesnotiz-Erinnerung um 16:30 an Schul- und Arbeitstagen, falls sie noch leer ist

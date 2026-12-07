@@ -197,9 +197,100 @@ const ICON = {
   aufgaben: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="6" r="1.6"/><circle cx="5" cy="12" r="1.6"/><circle cx="5" cy="18" r="1.6"/><path d="M10 6h10M10 12h10M10 18h10"/></svg>',
   kalender: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   notizen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/></svg>',
+  noten: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.5 3 3 6 3s6-1.5 6-3v-5M22 9v6"/></svg>',
   mehr: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>'
 };
-const TABS = [['heute', 'Heute'], ['aufgaben', 'Aufgaben'], ['kalender', 'Kalender'], ['notizen', 'Notizen'], ['mehr', 'Mehr']];
+const TABS = [['heute', 'Heute'], ['aufgaben', 'Aufgaben'], ['kalender', 'Kalender'], ['noten', 'Noten'], ['notizen', 'Notizen'], ['mehr', 'Mehr']];
+
+// ---------- Noten & Prüfungen ----------
+let notenZiel = store.get('notenZiel', {});
+const notenKlasse = n => n < 4 ? 'bad' : n < 4.5 ? 'gold' : 'good';
+function schuleVon(fach) {
+  const f = (profil().Faecher || []).find(x => (x.Name || '').toLowerCase() === (fach || '').toLowerCase());
+  if (f) return f.Schule || 'Andere';
+  const p = alle('pruefung').find(x => x.Fach === fach && x.Schule);
+  return p ? p.Schule : 'Andere';
+}
+function faecherListe() {
+  const m = new Map();
+  (profil().Faecher || []).forEach(f => m.set(f.Name.toLowerCase(), f.Name));
+  alle('pruefung').forEach(p => { if (p.Fach && !m.has(p.Fach.toLowerCase())) m.set(p.Fach.toLowerCase(), p.Fach); });
+  return [...m.values()].sort((a, b) => a.localeCompare(b));
+}
+function schulSchnitt(list) {
+  const byFach = new Map();
+  list.forEach(p => { const k = p.Fach.toLowerCase(); if (!byFach.has(k)) byFach.set(k, []); byFach.get(k).push(p); });
+  const s = [...byFach.values()].map(L.schnitt).filter(x => x != null);
+  return s.length ? s.reduce((a, b) => a + b, 0) / s.length : null;
+}
+function pruefZeile(p, heute) {
+  const tag = L.parseLocal(p.Datum), n = Math.round((L.startOfDay(tag) - L.startOfDay(heute)) / 864e5);
+  const chip = p.Note != null ? `<span class="chip ${notenKlasse(p.Note)}">${L.fmtNote(p.Note)}</span>`
+    : n < 0 ? '<span class="chip gold">Note?</span>' : `<span class="chip ${n <= 1 ? 'bad' : n <= 3 ? 'gold' : 'muted'}">${esc(L.countdown(tag, heute))}</span>`;
+  return `<button class="event" style="width:100%;text-align:left" data-act="editPruefung" data-id="${esc(p.Id)}">
+    <div class="time">${esc(L.WD[tag.getDay()])} ${tag.getDate()}.${tag.getMonth() + 1}.</div>
+    <div class="ttl"><b>${esc(p.Fach)}</b>${p.Titel ? ' – ' + esc(p.Titel) : ''}${p.Gewicht && p.Gewicht !== 1 ? ` <span class="faint">×${L.fmtNote(p.Gewicht)}</span>` : ''}</div>${chip}</button>`;
+}
+
+function viewNoten() {
+  const heute = new Date(), all = alle('pruefung');
+  const kommend = all.filter(p => p.Note == null && L.parseLocal(p.Datum) >= L.startOfDay(heute)).sort((a, b) => a.Datum.localeCompare(b.Datum));
+  const fehlt = all.filter(p => p.Note == null && L.parseLocal(p.Datum) < L.startOfDay(heute)).sort((a, b) => b.Datum.localeCompare(a.Datum));
+  const schnitte = L.SCHULEN.map(s => [s, schulSchnitt(all.filter(p => schuleVon(p.Fach) === s))]).filter(x => x[1] != null);
+  let h = `<div class="card-head" style="margin-bottom:0"><h1>Noten</h1><button class="btn primary" data-act="newPruefung">＋ Prüfung</button></div>
+    <div class="sub">${schnitte.length ? schnitte.map(([s, v]) => `${esc(s)} ${L.fmt2(v)}`).join(' · ') : 'Prüfungen eintragen – Erinnerung 3 Tage und 1 Tag vorher.'}</div>`;
+  h += `<section class="card"><div class="card-head"><h2>Kommende Prüfungen</h2></div>${kommend.map(p => pruefZeile(p, heute)).join('') || '<div class="empty">Keine Prüfungen eingetragen.</div>'}</section>`;
+  if (fehlt.length) h += `<section class="card"><div class="card-head"><h2>Note noch eintragen</h2></div>${fehlt.map(p => pruefZeile(p, heute)).join('')}</section>`;
+  for (const schule of L.SCHULEN) {
+    const faecher = faecherListe().filter(f => schuleVon(f) === schule);
+    if (!faecher.length) continue;
+    const ss = schulSchnitt(all.filter(p => schuleVon(p.Fach) === schule));
+    h += `<div class="card-head" style="margin:18px 2px 10px"><h2 style="font-size:21px">${esc(schule)}</h2>${ss != null ? `<span class="${notenKlasse(ss)}" style="font-weight:600">Schnitt ${L.fmt2(ss)}</span>` : ''}</div>`;
+    for (const fach of faecher) {
+      const l = all.filter(p => p.Fach.toLowerCase() === fach.toLowerCase()).sort((a, b) => a.Datum.localeCompare(b.Datum));
+      const mit = l.filter(p => p.Note != null), s = L.schnitt(l);
+      const naechste = l.find(p => p.Note == null && L.parseLocal(p.Datum) >= L.startOfDay(heute));
+      const ziel = notenZiel[fach] || (s == null ? 5 : s >= 4.75 ? 5.5 : s >= 4.25 ? 5 : 4.5), g = naechste && naechste.Gewicht > 0 ? naechste.Gewicht : 1;
+      const res = s != null ? L.benoetigtText(l, ziel, g) : '';
+      h += `<section class="card"><div class="card-head"><div><h2>${esc(fach)}</h2><div class="small muted">${s != null ? 'Zeugnis ≈ ' + L.fmtNote(L.zeugnis(s)) + ' · ' + mit.length + (mit.length === 1 ? ' Note' : ' Noten') : 'noch keine Noten'}</div></div>
+        ${s != null ? `<div class="${notenKlasse(s)}" style="font-size:28px;font-weight:700">${L.fmt2(s)}</div>` : ''}</div>
+        ${mit.map(p => `<button class="event" style="width:100%;text-align:left" data-act="editPruefung" data-id="${esc(p.Id)}"><div class="time">${L.parseLocal(p.Datum).getDate()}.${L.parseLocal(p.Datum).getMonth() + 1}.</div><div class="ttl">${esc(p.Titel || 'Prüfung')}${p.Gewicht && p.Gewicht !== 1 ? ` <span class="faint">×${L.fmtNote(p.Gewicht)}</span>` : ''}</div><b class="${notenKlasse(p.Note)}">${L.fmtNote(p.Note)}</b></button>`).join('')}
+        ${naechste ? `<div class="small" style="color:var(--accent);margin-top:6px">Nächste: ${esc(L.countdown(L.parseLocal(naechste.Datum), heute))}${naechste.Titel ? ' – ' + esc(naechste.Titel) : ''}</div>` : ''}
+        ${s != null ? `<div class="pills" style="margin-top:12px;align-items:center"><span class="small muted">Ziel:</span>${[4, 4.5, 5, 5.5, 6].map(z => `<button class="pill ${z === ziel ? 'on' : ''}" style="padding:4px 11px" data-act="ziel" data-f="${esc(fach)}" data-z="${z}">${z}</button>`).join('')}</div>
+          <div class="small" style="margin-top:6px"><span class="muted">Für eine ${L.fmtNote(ziel)} brauchst du ${naechste ? 'bei der nächsten Prüfung' : 'bei einer weiteren Prüfung'}${g !== 1 ? ' (×' + L.fmtNote(g) + ')' : ''}: </span><b class="${res.startsWith('nicht') ? 'bad' : res.startsWith('schon') ? 'good' : ''}">${esc(res)}</b></div>` : ''}
+      </section>`;
+    }
+  }
+  return h;
+}
+
+function editPruefung(p) {
+  const neu = !p, heute = new Date();
+  p = p || { Id: L.uid(), Fach: '', Schule: 'BMS', Titel: '', Datum: L.isoDay(L.addDays(heute, 7)), Gewicht: 1, Note: null, Erstellt: L.isoLocal(heute) };
+  const faecher = faecherListe();
+  sheet(`<h2>${neu ? 'Prüfung eintragen' : 'Prüfung'}</h2>
+    <label>Fach</label><input class="field" id="s-fach" list="s-faecher" value="${esc(p.Fach)}" placeholder="z. B. Mathematik oder Modul 319" autocomplete="off">
+    <datalist id="s-faecher">${faecher.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+    <div class="row"><div class="grow"><label>Schule</label><select class="field" id="s-schule">${L.SCHULEN.map(s => `<option ${s === (p.Fach ? schuleVon(p.Fach) : p.Schule) ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div class="grow"><label>Datum</label><input class="field" id="s-datum" type="date" value="${esc(p.Datum)}"></div></div>
+    <label>Thema</label><input class="field" id="s-titel" value="${esc(p.Titel || '')}" placeholder="z. B. Algebra">
+    <div class="row"><div class="grow"><label>Gewicht</label><input class="field" id="s-gew" inputmode="decimal" value="${L.fmtNote(p.Gewicht || 1)}"></div>
+      <div class="grow"><label>Note (falls schon da)</label><input class="field" id="s-note" inputmode="decimal" value="${p.Note != null ? L.fmtNote(p.Note) : ''}" placeholder="z. B. 5.5"></div></div>
+    <div class="row" style="margin-top:6px">${neu ? '' : '<button class="btn danger" data-s="del">Löschen</button>'}<span class="grow"></span><button class="btn" data-s="cancel">Abbrechen</button><button class="btn primary" data-s="ok">Speichern</button></div>`,
+    (act, bg) => {
+      if (act === 'del') { if (confirm('Prüfung löschen?')) loeschen('pruefung', p.Id); return; }
+      if (act !== 'ok') return;
+      const fach = $('#s-fach', bg).value.trim(), noteTxt = $('#s-note', bg).value.trim();
+      if (!fach) { toast('Welches Fach?'); return false; }
+      const note = noteTxt ? L.parseNote(noteTxt) : null;
+      if (noteTxt && note == null) { toast('Note zwischen 1 und 6, z. B. 5.5'); return false; }
+      const gw = parseFloat(($('#s-gew', bg).value || '1').replace(',', '.'));
+      const bekannt = faecher.find(f => f.toLowerCase() === fach.toLowerCase());
+      save('pruefung', p.Id, Object.assign({}, p, { Fach: bekannt || fach, Schule: $('#s-schule', bg).value, Titel: $('#s-titel', bg).value.trim(),
+        Datum: $('#s-datum', bg).value || p.Datum, Gewicht: gw > 0 ? gw : 1, Note: note }));
+    });
+  setTimeout(() => { const f = $('#s-fach'); if (f && neu) f.focus(); }, 50);
+}
 
 function taskRow(t, now) {
   const offen = L.istOffen(t, now), f = L.faellig(t);
@@ -240,6 +331,10 @@ function viewHeute() {
       ${termine.map(t => `<div class="event"><div class="time">${t.Von ? esc(t.Von) + (t.Bis ? '–' + esc(t.Bis) : '') : 'ganztägig'}</div><div class="ttl">${esc(t.Titel)}</div></div>`).join('')}</section>`;
   }
 
+  const bald = alle('pruefung').filter(x => x.Note == null && L.parseLocal(x.Datum) >= L.startOfDay(now) && L.parseLocal(x.Datum) <= L.addDays(L.startOfDay(now), 7))
+    .sort((a, b) => a.Datum.localeCompare(b.Datum));
+  if (bald.length) h += `<section class="card"><div class="card-head"><h2>📝 Prüfungen</h2><button class="link" data-act="tab" data-tab="noten">Noten</button></div>${bald.map(x => pruefZeile(x, now)).join('')}</section>`;
+
   const s = heimStart(), ziele = (p.Heimweg || {}).Ziele || [];
   if (s && ziele.length) {
     ladeHeimweg(false);
@@ -276,15 +371,15 @@ function viewKalender() {
   const now = new Date(), p = profil();
   const y = calMonth.getFullYear(), m = calMonth.getMonth();
   const first = new Date(y, m, 1), start = L.addDays(first, -((first.getDay() + 6) % 7));
-  const termine = alle('termin'), tasks = alle('aufgabe').filter(t => L.istOffen(t, now) && t.Erinnerung);
+  const termine = alle('termin'), tasks = alle('aufgabe').filter(t => L.istOffen(t, now) && t.Erinnerung), pruef = alle('pruefung');
   let grid = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<div class="wd">${w}</div>`).join('');
   const zellen = Math.ceil(((first.getDay() + 6) % 7 + new Date(y, m + 1, 0).getDate()) / 7) * 7;
   for (let i = 0; i < zellen; i++) {
     const d = L.addDays(start, i), iso = L.isoDay(d);
-    const nT = termine.filter(t => t.Datum === iso).length, nA = tasks.filter(t => t.Erinnerung.slice(0, 10) === iso).length;
+    const nT = termine.filter(t => t.Datum === iso).length, nA = tasks.filter(t => t.Erinnerung.slice(0, 10) === iso).length, nP = pruef.filter(p => p.Datum === iso).length;
     const cls = ['day', d.getMonth() !== m ? 'other' : '', iso === L.isoDay(now) ? 'today' : '', iso === L.isoDay(calSel) ? 'sel' : '',
       L.inFerien(d, p) ? 'ferien' : '', p.FeiertageZH !== false && L.feiertagZH(d) ? 'feiertag' : ''].join(' ');
-    grid += `<button class="${cls}" data-act="calDay" data-d="${iso}"><span>${d.getDate()}</span><div class="dots">${nT ? '<i></i>' : ''}${nA ? '<i class="t"></i>' : ''}</div></button>`;
+    grid += `<button class="${cls}" data-act="calDay" data-d="${iso}"><span>${d.getDate()}</span><div class="dots">${nP ? '<i class="p"></i>' : ''}${nT ? '<i></i>' : ''}${nA ? '<i class="t"></i>' : ''}</div></button>`;
   }
   const sel = L.isoDay(calSel), fn = L.feiertagName(calSel);
   const tT = termine.filter(t => t.Datum === sel).sort((a, b) => (a.Von || '').localeCompare(b.Von || ''));
@@ -292,6 +387,7 @@ function viewKalender() {
   const tn = tagesnotizInfo(calSel);
   let agenda = '';
   if (fn) agenda += `<div class="event"><div class="time gold">Feiertag</div><div class="ttl">${esc(fn)}</div></div>`;
+  agenda += pruef.filter(x => x.Datum === sel).map(x => pruefZeile(x, now)).join('');
   if (L.inFerien(calSel, p)) agenda += `<div class="event"><div class="time good">Ferien</div><div class="ttl muted">frei</div></div>`;
   agenda += tT.map(t => `<button class="event" style="width:100%;text-align:left" data-act="editTermin" data-id="${esc(t.Id)}"><div class="time">${t.Von ? esc(t.Von) + (t.Bis ? '–' + esc(t.Bis) : '') : 'ganztägig'}</div><div class="ttl">${esc(t.Titel)}${t.Erinnerung >= 0 ? ' <span class="faint">🔔</span>' : ''}</div></button>`).join('');
   agenda += tA.map(t => `<div class="event"><div class="time gold">${esc(t.Erinnerung.slice(11, 16))}</div><div class="ttl">${esc(t.Text)}</div></div>`).join('');
@@ -403,7 +499,7 @@ function render(force) {
   if (!auth) { main.innerHTML = viewLogin(); nav.classList.add('hidden'); return; }
   nav.classList.remove('hidden');
   nav.innerHTML = TABS.map(([id, label]) => `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${ICON[id]}<span>${label}</span></button>`).join('');
-  const v = { heute: viewHeute, aufgaben: viewAufgaben, kalender: viewKalender, notizen: viewNotizen, mehr: viewMehr }[tab] || viewHeute;
+  const v = { heute: viewHeute, aufgaben: viewAufgaben, kalender: viewKalender, noten: viewNoten, notizen: viewNotizen, mehr: viewMehr }[tab] || viewHeute;
   main.innerHTML = v() + (noteOpen && tab === 'notizen' ? '' : '<div class="status" id="status"></div>');
   renderStatus();
 }
@@ -417,7 +513,7 @@ function sheet(html, onAct) {
   bg.addEventListener('click', e => {
     if (e.target === bg) return close();
     const b = e.target.closest('[data-s]');
-    if (b) { onAct(b.dataset.s, bg); close(); }
+    if (b && onAct(b.dataset.s, bg) !== false) close();
   });
   document.body.appendChild(bg);
   return bg;
@@ -475,6 +571,9 @@ const actions = {
   },
   star(d) { const t = findTask(d.id); if (t) save('aufgabe', t.Id, Object.assign({}, t, { Wichtig: !t.Wichtig })); },
   editTask(d) { const t = findTask(d.id); if (t) editTask(t); },
+  newPruefung() { editPruefung(null); },
+  editPruefung(d) { const p = alle('pruefung').find(x => x.Id === d.id); if (p) editPruefung(p); },
+  ziel(d) { notenZiel[d.f] = +d.z; store.set('notenZiel', notenZiel); render(true); },
   addTask() {
     const inp = $('#add-task'), v = inp.value.trim();
     if (!v) return;
