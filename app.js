@@ -270,6 +270,82 @@ function viewNoten() {
   return h;
 }
 
+// ---------- Lohn & Sparen ----------
+let geldMonat = new Date(new Date().getFullYear(), new Date().getMonth(), 1), geldKat = null;
+const KATS = ['Essen', 'Ausgang', 'Kleider', 'Handy & Abos', 'ÖV', 'Hobby', 'Geschenke', 'Sonstiges'];
+function chf(v) {
+  const a = Math.abs(Math.round(v * 100) / 100), ganz = a === Math.floor(a);
+  const s = (ganz ? a.toFixed(0) : a.toFixed(2)).replace(/\B(?=(\d{3})+(?!\d))/g, "'") + (ganz ? '.–' : '');
+  return (v < -0.004 ? '−' : '') + s;
+}
+function katRaten(t) {
+  t = (t || '').toLowerCase();
+  const has = l => l.some(w => t.includes(w));
+  if (has(['essen', 'mittag', 'znüni', 'zmittag', 'znacht', 'migros', 'coop', 'denner', 'lidl', 'aldi', 'mcdonald', 'burger', 'kebab', 'pizza', 'döner', 'bäckerei', 'kaffee', 'café', 'snack', 'pljeskavica', 'sushi', 'lunch', 'mensa'])) return 'Essen';
+  if (has(['kino', 'ausgang', 'bar', 'club', 'party', 'konzert', 'bier', 'drinks'])) return 'Ausgang';
+  if (has(['kleider', 'schuhe', 'jacke', 'hose', 'shirt', 'zalando', 'h&m', 'zara', 'pulli'])) return 'Kleider';
+  if (has(['abo', 'netflix', 'spotify', 'handy', 'swisscom', 'salt', 'sunrise', 'icloud', 'disney', 'youtube'])) return 'Handy & Abos';
+  if (has(['zug', 'sbb', 'zvv', 'tram', 'bus', 'billett', 'ticket'])) return 'ÖV';
+  if (has(['geschenk', 'geburtstag'])) return 'Geschenke';
+  if (has(['game', 'steam', 'playstation', 'xbox', 'nintendo', 'fitness', 'gym', 'training', 'hobby', 'buch', 'lego'])) return 'Hobby';
+  return 'Sonstiges';
+}
+// „12.50 Mittagessen“, „Mittagessen 12.50“, „+50 Geburtstag“ (Einnahme) – wie am PC
+function buchungParse(input, tag) {
+  let s = (input || '').trim();
+  if (!s) return null;
+  const ein = s.startsWith('+');
+  if (ein) s = s.slice(1).trim();
+  const m = /(?<![\w.])(\d{1,6}(?:[.,]\d{1,2})?)(?:\s*(?:chf|fr\.?|\.–|\.-))?(?!\w)/i.exec(s);
+  if (!m) return null;
+  const v = parseFloat(m[1].replace(',', '.'));
+  if (!(v > 0)) return null;
+  let text = (s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length)).trim().replace(/^(chf|fr\.?)\s*|\s*(chf|fr\.?)$/i, '').trim();
+  if (!text) text = ein ? 'Einnahme' : 'Ausgabe';
+  return { Id: L.uid(), Datum: L.isoDay(tag), Betrag: Math.round(v * 100) / 100, Text: text, Kategorie: ein ? null : katRaten(text), Einnahme: ein, SparzielId: null, Erstellt: L.isoLocal(new Date()) };
+}
+const imMonat = (d, m) => (d || '').startsWith(`${m.getFullYear()}-${L.pad(m.getMonth() + 1)}`);
+function bilanz(monat) {
+  const g = profil().Geld || {}, b = { lohn: g.Lohn || 0, fix: (g.Fix || []).reduce((s, f) => s + f.Betrag, 0), ausgaben: 0, extra: 0, gespart: 0, proKat: {} };
+  for (const x of alle('buchung').filter(x => imMonat(x.Datum, monat))) {
+    if (x.SparzielId) b.gespart += x.Betrag;
+    else if (x.Einnahme) b.extra += x.Betrag;
+    else { b.ausgaben += x.Betrag; const k = x.Kategorie || 'Sonstiges'; b.proKat[k] = (b.proKat[k] || 0) + x.Betrag; }
+  }
+  b.uebrig = b.lohn + b.extra - b.fix - b.ausgaben - b.gespart;
+  return b;
+}
+const gespart = z => (z.Start || 0) + alle('buchung').filter(b => b.SparzielId === z.Id).reduce((s, b) => s + b.Betrag, 0);
+
+function viewGeld() {
+  const heute = new Date(), aktuell = geldMonat.getMonth() === heute.getMonth() && geldMonat.getFullYear() === heute.getFullYear();
+  const b = bilanz(geldMonat), g = profil().Geld || {};
+  const liste = alle('buchung').filter(x => imMonat(x.Datum, geldMonat) && !x.SparzielId).sort((a, c) => (c.Datum + (c.Erstellt || '')).localeCompare(a.Datum + (a.Erstellt || '')));
+  const kats = (g.Kategorien && g.Kategorien.length ? g.Kategorien : KATS);
+  const max = Math.max(1, ...Object.values(b.proKat));
+  let h = `<h1>Lohn & Sparen</h1>
+    <div class="cal-head" style="margin:6px 0 14px"><button data-act="geldMonat" data-n="-1">‹</button><h2>${esc(L.MONATE[geldMonat.getMonth()])} ${geldMonat.getFullYear()}</h2><button data-act="geldMonat" data-n="1" ${aktuell ? 'style="visibility:hidden"' : ''}>›</button></div>
+    <section class="card"><div class="small muted">${aktuell ? 'Bleibt dir diesen Monat' : 'Ist geblieben'}</div>
+      <div class="${b.uebrig < 0 ? 'bad' : 'good'}" style="font-size:34px;font-weight:700">CHF ${chf(b.uebrig)}</div>
+      <div class="small muted">Lohn ${chf(b.lohn + b.extra)} · Fix ${chf(b.fix)} · Ausgaben ${chf(b.ausgaben)}${b.gespart ? ' · gespart ' + chf(b.gespart) : ''}</div>
+      ${!g.Lohn ? '<div class="small gold" style="margin-top:6px">Lohn und Fixkosten trägst du am PC unter „Lohn & Sparen“ ein.</div>' : ''}</section>
+    <section class="card"><div class="card-head"><h2>Ausgabe eintragen</h2></div>
+      <input class="field" id="add-geld" data-enter="addBuchung" placeholder="z. B. „12.50 Mittagessen“ · „+50 Geburtstag“" enterkeyhint="done" inputmode="text">
+      <div class="pills" style="margin-top:10px">${kats.map(k => `<button class="pill ${geldKat === k ? 'on' : ''}" style="padding:5px 11px" data-act="geldKat" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>
+      <div class="tiny faint">${geldKat ? 'Nächste Ausgabe: ' + esc(geldKat) : 'Kategorie wird aus dem Text erraten.'}</div></section>`;
+  if (Object.keys(b.proKat).length) h += `<section class="card"><div class="card-head"><h2>Nach Kategorie</h2></div>${Object.entries(b.proKat).sort((a, c) => c[1] - a[1]).map(([k, v]) =>
+    `<div style="margin:6px 0"><div class="row small"><span class="grow">${esc(k)}</span><b>${chf(v)}</b></div><div style="height:6px;border-radius:3px;background:var(--soft);margin-top:4px"><div style="height:6px;border-radius:3px;background:var(--accent);width:${Math.round(100 * v / max)}%"></div></div></div>`).join('')}</section>`;
+  h += `<section class="card"><div class="card-head"><h2>Einträge</h2></div>${liste.map(x => `<div class="event"><div class="time">${L.parseLocal(x.Datum).getDate()}.${L.parseLocal(x.Datum).getMonth() + 1}.</div><div class="ttl">${esc(x.Text)} <span class="faint small">${x.Einnahme ? '' : esc(x.Kategorie || 'Sonstiges')}</span></div><b class="${x.Einnahme ? 'good' : ''}">${x.Einnahme ? '+' : ''}${chf(x.Betrag)}</b><button class="star" data-act="delBuchung" data-id="${esc(x.Id)}" aria-label="Löschen">×</button></div>`).join('') || '<div class="empty">Noch keine Einträge in diesem Monat.</div>'}</section>`;
+  const ziele = alle('sparziel');
+  h += `<section class="card"><div class="card-head"><h2>Sparziele</h2></div>${ziele.map(z => {
+    const gs = gespart(z), f = z.Ziel > 0 ? Math.min(1, gs / z.Ziel) : 0;
+    return `<div style="margin:8px 0 14px"><div class="row"><b class="grow">${esc(z.Name)}</b><button class="btn" style="min-height:34px;padding:6px 12px" data-act="einzahlen" data-id="${esc(z.Id)}">＋ Einzahlen</button></div>
+      <div style="height:8px;border-radius:4px;background:var(--soft);margin:8px 0 4px"><div style="height:8px;border-radius:4px;background:${f >= 1 ? 'var(--good)' : 'var(--accent)'};width:${Math.round(f * 100)}%"></div></div>
+      <div class="small muted"><b style="color:var(--fg)">CHF ${chf(gs)}</b> von ${chf(z.Ziel)} · ${Math.round(f * 100)} %${f >= 1 ? ' · geschafft 🎉' : ' · noch ' + chf(z.Ziel - gs)}</div></div>`;
+  }).join('') || '<div class="empty">Noch kein Sparziel – lege eines am PC an.</div>'}</section>`;
+  return h;
+}
+
 function editPruefung(p) {
   const neu = !p, heute = new Date();
   p = p || { Id: L.uid(), Fach: '', Schule: 'BMS', Titel: '', Datum: L.isoDay(L.addDays(heute, 7)), Gewicht: 1, Note: null, Erstellt: L.isoLocal(heute) };
@@ -335,6 +411,12 @@ function viewHeute() {
     h += `<section class="card"><div class="card-head"><h2>Heute</h2><button class="link" data-act="tab" data-tab="kalender">Kalender</button></div>
       ${fn ? `<div class="event"><div class="time gold">Feiertag</div><div class="ttl">${esc(fn)}</div></div>` : ''}
       ${termine.map(t => `<div class="event"><div class="time">${t.Von ? esc(t.Von) + (t.Bis ? '–' + esc(t.Bis) : '') : 'ganztägig'}</div><div class="ttl">${esc(t.Titel)}</div></div>`).join('')}</section>`;
+  }
+
+  if ((p.Geld && p.Geld.Lohn) || alle('buchung').length) {
+    const gb = bilanz(new Date(now.getFullYear(), now.getMonth(), 1));
+    h += `<section class="card"><div class="card-head"><h2>💰 Bleibt diesen Monat</h2><button class="link" data-act="tab" data-tab="geld">Ausgabe eintragen</button></div>
+      <div class="${gb.uebrig < 0 ? 'bad' : 'good'}" style="font-size:26px;font-weight:700">CHF ${chf(gb.uebrig)}</div><div class="small muted">Ausgaben bisher ${chf(gb.ausgaben)}</div></section>`;
   }
 
   const bald = alle('pruefung').filter(x => x.Note == null && L.parseLocal(x.Datum) >= L.startOfDay(now) && L.parseLocal(x.Datum) <= L.addDays(L.startOfDay(now), 7))
@@ -471,6 +553,7 @@ function viewMehr() {
   const s = L.regelFuer(new Date(), p), vons = [...new Set(((p.Heimweg || {}).Starts || []).map(x => x.Von).filter(Boolean))];
   const heute = heimStart();
   return `<h1>Mehr</h1><div class="sub">Angemeldet als ${esc(auth.email || '')}</div>
+    <button class="btn block" style="margin-bottom:14px" data-act="tab" data-tab="geld">💰 Lohn & Sparen</button>
     <section class="card"><div class="card-head"><h2>Benachrichtigungen</h2><span class="small ${perm === 'granted' ? 'good' : 'muted'}">${perm === 'granted' ? 'an' : perm === 'denied' ? 'blockiert' : 'aus'}</span></div>
       <div class="small muted" style="margin-bottom:10px">Erinnerungen für Aufgaben und Termine, Abacus, Arbeitsjournal und Zugverspätungen – auch wenn der PC aus ist.${!standalone ? '<br><b class="gold">Auf dem iPhone zuerst: Teilen → „Zum Home-Bildschirm“, dann die App von dort öffnen.</b>' : ''}</div>
       <button class="btn primary block" data-act="pushAn">${perm === 'granted' ? 'Push auf diesem Gerät erneuern' : 'Push aktivieren'}</button></section>
@@ -505,7 +588,7 @@ function render(force) {
   if (!auth) { main.innerHTML = viewLogin(); nav.classList.add('hidden'); return; }
   nav.classList.remove('hidden');
   nav.innerHTML = TABS.map(([id, label]) => `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${ICON[id]}<span>${label}</span></button>`).join('');
-  const v = { heute: viewHeute, aufgaben: viewAufgaben, kalender: viewKalender, noten: viewNoten, notizen: viewNotizen, mehr: viewMehr }[tab] || viewHeute;
+  const v = { heute: viewHeute, aufgaben: viewAufgaben, kalender: viewKalender, noten: viewNoten, notizen: viewNotizen, mehr: viewMehr, geld: viewGeld }[tab] || viewHeute;
   main.innerHTML = v() + (noteOpen && tab === 'notizen' ? '' : '<div class="status" id="status"></div>');
   renderStatus();
 }
@@ -578,6 +661,30 @@ const actions = {
   star(d) { const t = findTask(d.id); if (t) save('aufgabe', t.Id, Object.assign({}, t, { Wichtig: !t.Wichtig })); },
   editTask(d) { const t = findTask(d.id); if (t) editTask(t); },
   newPruefung() { editPruefung(null); },
+  geldMonat(d) { geldMonat = new Date(geldMonat.getFullYear(), geldMonat.getMonth() + +d.n, 1); render(true); },
+  geldKat(d) { geldKat = geldKat === d.k ? null : d.k; render(true); const i = $('#add-geld'); if (i) i.focus(); },
+  addBuchung() {
+    const inp = $('#add-geld'), heute = new Date();
+    const imAktuellen = geldMonat.getMonth() === heute.getMonth() && geldMonat.getFullYear() === heute.getFullYear();
+    const x = buchungParse(inp.value, imAktuellen ? heute : geldMonat);
+    if (!x) return toast('Betrag fehlt – z. B. „12.50 Mittagessen“');
+    if (!x.Einnahme && geldKat) x.Kategorie = geldKat;
+    geldKat = null;
+    save('buchung', x.Id, x);
+    toast((x.Einnahme ? '+' : '') + 'CHF ' + chf(x.Betrag) + ' · ' + (x.Einnahme ? 'Einnahme' : x.Kategorie));
+    const again = $('#add-geld'); if (again) again.focus();
+  },
+  delBuchung(d) { const x = alle('buchung').find(b => b.Id === d.id); if (x && confirm(`„${x.Text}“ (${chf(x.Betrag)}) löschen?`)) loeschen('buchung', x.Id); },
+  einzahlen(d) {
+    const z = alle('sparziel').find(x => x.Id === d.id);
+    if (!z) return;
+    const s = prompt(`Auf „${z.Name}“ einzahlen (CHF, minus = herausnehmen):`, '');
+    if (s == null) return;
+    const raus = /^\s*[-−]/.test(s), v = parseFloat(s.replace(/[^\d.,]/g, '').replace(',', '.'));
+    if (!(v > 0)) return toast('Betrag nicht erkannt');
+    const id = L.uid();
+    save('buchung', id, { Id: id, Datum: L.isoDay(new Date()), Betrag: raus ? -v : v, Text: (raus ? 'Entnahme ' : 'Einzahlung ') + z.Name, Kategorie: null, Einnahme: false, SparzielId: z.Id, Erstellt: L.isoLocal(new Date()) });
+  },
   notenFilter(d) { notenFilter = d.s; store.set('notenFilter', notenFilter); render(true); },
   editPruefung(d) { const p = alle('pruefung').find(x => x.Id === d.id); if (p) editPruefung(p); },
   ziel(d) { notenZiel[d.f] = +d.z; store.set('notenZiel', notenZiel); render(true); },
