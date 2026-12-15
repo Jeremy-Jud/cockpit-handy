@@ -159,7 +159,7 @@ export function faelligeMeldungen(rows, now, fenster = 10) {
     const f = faellig(t);
     if (!f || f > now || f <= von) continue;
     if (t.Erledigt && !(t.Ruht && t.Wiederholung)) continue;
-    res.push({ key: `a|${t.Id}|${t.Erinnerung}`, tag: 'a' + t.Id, url: './',
+    res.push({ key: `a|${t.Id}|${t.Erinnerung}`, tag: 'a' + t.Id, url: './', wichtig: !!t.Wichtig || /abacus|arbeitsjournal|journal/i.test(t.Text || ''),
       title: 'Erinnerung: ' + t.Text, body: t.Wiederholung ? 'Jetzt fällig – abhaken, sobald erledigt.' : 'Jetzt fällig.' });
   }
   for (const t of daten('termin')) {
@@ -180,7 +180,7 @@ export function faelligeMeldungen(rows, now, fenster = 10) {
     for (const vorher of [3, 1]) {
       const fire = new Date(tag.getFullYear(), tag.getMonth(), tag.getDate() - vorher, 18, 0);
       if (fire > now || fire <= von) continue;
-      res.push({ key: `p|${p.Id}|${vorher}|${p.Datum}`, tag: 'p' + p.Id, url: './',
+      res.push({ key: `p|${p.Id}|${vorher}|${p.Datum}`, tag: 'p' + p.Id, url: './', wichtig: true,
         title: `📝 ${vorher === 1 ? 'Morgen' : 'In 3 Tagen'}: ${p.Fach}${p.Titel ? ' – ' + p.Titel : ''}`,
         body: `${WD_LANG[tag.getDay()]}, ${tag.getDate()}. ${MONATE[tag.getMonth()]}. ${vorher === 1 ? 'Viel Erfolg beim Lernen!' : 'Zeit, mit Lernen anzufangen.'}` });
     }
@@ -341,4 +341,55 @@ export async function heimweg(von, ziele, zeit) {
   const uniq = [...new Map(alle.map(v => [v.key, v])).values()];
   return uniq.filter(x => !uniq.some(y => y !== x && y.ziel === x.ziel && y.ab >= x.ab && y.an < x.an))
     .sort((a, b) => a.ab - b.ab || a.an - b.an);
+}
+
+// ---------- E-Mails (Morgen-Übersicht, Wochenvorschau, wichtige Erinnerungen) ----------
+const escH = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+function mailHtml(titel, abschnitte) {
+  const teile = abschnitte.filter(a => a.zeilen.length).map(a =>
+    `<h3 style="margin:18px 0 6px;font-size:15px">${escH(a.titel)}</h3><ul style="margin:0;padding-left:18px">${a.zeilen.map(z => `<li style="margin:3px 0">${escH(z)}</li>`).join('')}</ul>`).join('');
+  return `<div style="font-family:-apple-system,Segoe UI,sans-serif;font-size:14px;color:#111;max-width:560px"><h2 style="margin:0 0 4px">${escH(titel)}</h2>${teile || '<p>Nichts geplant – geniess den Tag!</p>'}<p style="color:#888;font-size:12px;margin-top:22px">Cockpit · automatische Erinnerung</p></div>`;
+}
+function mailText(titel, abschnitte) {
+  return titel + '\n\n' + abschnitte.filter(a => a.zeilen.length).map(a => a.titel + '\n' + a.zeilen.map(z => '• ' + z).join('\n')).join('\n\n');
+}
+const zeilenTermin = t => (t.Von ? t.Von + (t.Bis ? '–' + t.Bis : '') + ' ' : 'ganztägig: ') + t.Titel;
+const zeilenPruefung = (p, now) => `${p.Fach}${p.Titel ? ' – ' + p.Titel : ''} (${WD[parseLocal(p.Datum).getDay()]} ${parseLocal(p.Datum).getDate()}.${parseLocal(p.Datum).getMonth() + 1}., ${countdown(parseLocal(p.Datum), now)})`;
+
+// Morgen-Übersicht: offene Aufgaben, heutige Termine, Prüfungen der nächsten 7 Tage
+export function morgenMail(rows, profil, now) {
+  const daten = art => rows.filter(r => r.art === art && !r.geloescht && r.daten).map(r => r.daten);
+  const heute = isoDay(now), bis = addDays(startOfDay(now), 7);
+  const offen = sortiereOffen(daten('aufgabe').filter(t => istOffen(t, now)));
+  const termine = daten('termin').filter(t => t.Datum === heute).sort((a, b) => (a.Von || '').localeCompare(b.Von || ''));
+  const pruef = daten('pruefung').filter(p => p.Note == null && parseLocal(p.Datum) >= startOfDay(now) && parseLocal(p.Datum) <= bis).sort((a, b) => a.Datum.localeCompare(b.Datum));
+  const name = (profil.Name || '').trim();
+  const titel = `Guten Morgen${name ? ', ' + name : ''} – ${langDatum(now)}`;
+  const abschnitte = [
+    { titel: 'Heute', zeilen: [...(feiertagName(now) ? ['Feiertag: ' + feiertagName(now)] : []), 'Ort: ' + ortFuer(now, profil), ...termine.map(zeilenTermin)] },
+    { titel: '📝 Prüfungen', zeilen: pruef.map(p => zeilenPruefung(p, now)) },
+    { titel: `Offene Aufgaben (${offen.length})`, zeilen: offen.slice(0, 12).map(t => t.Text + (faellig(t) ? ' – ' + dueText(faellig(t), now) : '')) },
+  ];
+  return { subject: `☀️ Dein Tag: ${termine.length} Termin(e), ${offen.length} Aufgabe(n)${pruef.length ? ', ' + pruef.length + ' Prüfung(en)' : ''}`, html: mailHtml(titel, abschnitte), text: mailText(titel, abschnitte) };
+}
+
+// Wochenvorschau (Sonntagabend): die nächsten 7 Tage
+export function wochenMail(rows, profil, now) {
+  const daten = art => rows.filter(r => r.art === art && !r.geloescht && r.daten).map(r => r.daten);
+  const abschnitte = [];
+  for (let i = 1; i <= 7; i++) {
+    const d = addDays(startOfDay(now), i), iso = isoDay(d);
+    const zeilen = [ortFuer(d, profil),
+      ...daten('termin').filter(t => t.Datum === iso).sort((a, b) => (a.Von || '').localeCompare(b.Von || '')).map(zeilenTermin),
+      ...daten('pruefung').filter(p => p.Datum === iso && p.Note == null).map(p => '📝 Prüfung ' + p.Fach + (p.Titel ? ' – ' + p.Titel : '')),
+      ...daten('aufgabe').filter(t => istOffen(t, d) && faellig(t) && isoDay(faellig(t)) === iso).map(t => 'Fällig: ' + t.Text)];
+    abschnitte.push({ titel: `${WD_LANG[d.getDay()]}, ${d.getDate()}. ${MONATE[d.getMonth()]}`, zeilen });
+  }
+  const titel = 'Deine Woche ab ' + langDatum(addDays(startOfDay(now), 1));
+  return { subject: '📅 Wochenvorschau', html: mailHtml(titel, abschnitte), text: mailText(titel, abschnitte) };
+}
+
+// eine wichtige Erinnerung als Mail
+export function erinnerungMail(m) {
+  return { subject: m.title, html: mailHtml(m.title, [{ titel: '', zeilen: [m.body] }]).replace('<h3 style="margin:18px 0 6px;font-size:15px"></h3>', ''), text: m.title + '\n\n' + m.body };
 }

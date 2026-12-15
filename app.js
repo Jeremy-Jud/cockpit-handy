@@ -460,9 +460,11 @@ function viewKalender() {
   const y = calMonth.getFullYear(), m = calMonth.getMonth();
   const first = new Date(y, m, 1), start = L.addDays(first, -((first.getDay() + 6) % 7));
   const termine = alle('termin'), tasks = alle('aufgabe').filter(t => L.istOffen(t, now) && t.Erinnerung), pruef = alle('pruefung');
-  let grid = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<div class="wd">${w}</div>`).join('');
+  let grid = '<div class="wd kw">KW</div>' + ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<div class="wd">${w}</div>`).join('');
+  const kwVon = d => { const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 3 - ((d.getDay() + 6) % 7)); const j = new Date(t.getFullYear(), 0, 4); return 1 + Math.round(((t - j) / 864e5 - 3 + ((j.getDay() + 6) % 7)) / 7); };
   const zellen = Math.ceil(((first.getDay() + 6) % 7 + new Date(y, m + 1, 0).getDate()) / 7) * 7;
   for (let i = 0; i < zellen; i++) {
+    if (i % 7 === 0) { const mo = L.addDays(start, i), jetzt = mo <= now && now < L.addDays(mo, 7); grid += `<div class="kwnr${jetzt ? ' jetzt' : ''}">${kwVon(mo)}</div>`; }
     const d = L.addDays(start, i), iso = L.isoDay(d);
     const nT = termine.filter(t => t.Datum === iso).length, nA = tasks.filter(t => t.Erinnerung.slice(0, 10) === iso).length, nP = pruef.filter(p => p.Datum === iso).length;
     const cls = ['day', d.getMonth() !== m ? 'other' : '', iso === L.isoDay(now) ? 'today' : '', iso === L.isoDay(calSel) ? 'sel' : '',

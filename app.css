@@ -84,7 +84,10 @@ h2 { font-size: 17px; font-weight: 600; margin: 0; }
 /* Kalender */
 .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .cal-head button { font-size: 22px; width: 40px; height: 40px; border-radius: 12px; background: var(--soft); }
-.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal-grid { display: grid; grid-template-columns: 26px repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal-grid .kw, .cal-grid .kwnr { color: var(--faint); font-size: 11px; }
+.cal-grid .kwnr { display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+.cal-grid .kwnr.jetzt { color: var(--accent); font-weight: 600; }
 .cal-grid .wd { font-size: 12px; color: var(--muted); padding: 4px 0; }
 .day { position: relative; aspect-ratio: 1; border-radius: 12px; display: grid; place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; }
 .day.other { color: var(--faint); }
